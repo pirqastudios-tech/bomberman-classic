@@ -12,7 +12,8 @@ button{border:0;border-radius:10px;padding:10px 14px;margin:3px;background:#ffca
 button:disabled{opacity:.4}
 input{padding:10px;border-radius:8px;width:110px;font-size:17px;text-align:center}
 #status{color:#8df5a2;margin:6px}
-canvas{display:block;width:min(98vw,760px);height:auto;margin:6px auto;border-radius:8px}
+canvas{display:block;width:min(100%,760px);height:auto;margin:6px auto;border-radius:8px}
+select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-size:22px;font-weight:bold}
 #hud span{display:inline-block;margin:2px 4px;padding:3px 8px;background:#1f2d3a;border-left:6px solid;font-size:13px}
 #pad{display:flex;justify-content:center;align-items:center;gap:40px}
 .cross{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,48px);gap:3px}
@@ -27,7 +28,9 @@ canvas{display:block;width:min(98vw,760px);height:auto;margin:6px auto;border-ra
 <button id="create">CREAR SALA</button>
 <input id="code" inputmode="numeric" maxlength="6" placeholder="Código">
 <button id="join">UNIRSE</button>
-<button id="go" hidden>▶ EMPEZAR RONDA</button>
+<button id="go" hidden>▶ EMPEZAR PARTIDA</button>
+<select id="limit" hidden><option value="0">Sin tiempo</option><option value="60">1 min</option><option value="120" selected>2 min</option><option value="180">3 min</option><option value="300">5 min</option></select>
+<div id="clock"></div>
 <div id="room"></div>
 <div id="hud"></div>
 <canvas id="game" width="760" height="600"></canvas>
@@ -48,6 +51,7 @@ const DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
 const ITEMS={3:"💣",4:"🔥",5:"👟",6:"🛡️"};
 let peer,conn,isHost=false,myId=0,conns={},inputs={};
 let grid=[],players=[],bombs=[],booms=[],run=false,msg="";
+let secs=-1;
 let last=performance.now(),sendT=0,held=[],view={},hudText="";
 const say=s=>$("status").textContent=s;
 
@@ -59,11 +63,19 @@ function buildMap(){
   if(v===2&&Math.abs(x-sx)+Math.abs(y-sy)<3)r[x]=0;
  }));
 }
+const newPlayer=id=>({id,x:SPAWN[id][0],y:SPAWN[id][1],alive:true,max:1,r:1,spd:3.6,shield:false,inv:0,dir:"down",moving:false});
 function startRound(){
  buildMap();bombs=[];booms=[];view={};
- players=[0,...Object.keys(conns).map(Number)].map(id=>({id,x:SPAWN[id][0],y:SPAWN[id][1],
-  alive:true,max:1,r:1,spd:3.6,shield:false,inv:0,dir:"down",moving:false}));
- run=true;msg="¡Partida en curso!";$("go").hidden=true;
+ players=[0,...Object.keys(conns).map(Number)].map(newPlayer);
+ secs=+$("limit").value||-1;
+ run=true;msg="¡Partida en curso!";$("go").textContent="🔄 REINICIAR PARTIDA";
+}
+function lateJoin(id){ // entra aunque la partida ya haya empezado
+ if(!run)return;
+ const [sx,sy]=SPAWN[id];
+ grid.forEach((r,y)=>r.forEach((v,x)=>{if(v===2&&Math.abs(x-sx)+Math.abs(y-sy)<3)r[x]=0}));
+ players=players.filter(p=>p.id!==id).concat({...newPlayer(id),inv:2});
+ delete view[id];
 }
 const solid=(x,y)=>grid[y][x]===1||grid[y][x]===2||bombs.some(b=>b.x===x&&b.y===y);
 function move(p,dir,d){
@@ -108,6 +120,7 @@ function explode(b){
 }
 function update(dt){
  if(!run)return;
+ if(secs>0)secs=Math.max(0,secs-dt);
  for(const b of [...bombs])if((b.t-=dt)<=0)explode(b);
  booms.forEach(e=>e.t-=dt);booms=booms.filter(e=>e.t>0);
  for(const p of players){
@@ -124,18 +137,17 @@ function update(dt){
    if(p.shield){p.shield=false;p.inv=1.2}else p.alive=false;
   }
  }
- const alive=players.filter(p=>p.alive);
- if(alive.length<=(players.length>1?1:0)&&!booms.length){
-  run=false;bombs=[];alive.forEach(p=>p.moving=false);
-  msg=players.length<2?"Fin de la práctica":alive[0]?"🏆 ¡Gana el jugador "+(alive[0].id+1)+"!":"¡Empate!";
-  $("go").hidden=false;
+ const alive=players.filter(p=>p.alive),over=secs===0;
+ if(over||(alive.length<=(players.length>1?1:0)&&!booms.length)){
+  run=false;bombs=[];booms=[];alive.forEach(p=>p.moving=false);
+  msg=over&&alive.length>1?"⏰ ¡Tiempo! Empate: "+alive.map(p=>"J"+(p.id+1)).join(", "):players.length<2?"Fin de la práctica":alive[0]?"🏆 ¡Gana el jugador "+(alive[0].id+1)+"!":"¡Empate!";
  }
 }
 
 /* ---------- Conexión (hasta 6 jugadores) ---------- */
 function lock(v){$("create").disabled=$("join").disabled=v;if(v)document.activeElement.blur()}
 function broadcast(){
- for(const c of Object.values(conns))if(c.open)c.send({t:"s",g:grid,p:players,b:bombs,e:booms,run,msg});
+ for(const c of Object.values(conns))if(c.open)c.send({t:"s",g:grid,p:players,b:bombs,e:booms,run,msg,secs,n:Object.keys(conns).length+1});
 }
 function createRoom(){
  if(!window.Peer)return say("No se cargó la conexión. Revisa Internet y recarga.");
@@ -144,13 +156,14 @@ function createRoom(){
  lock(true);say("Creando sala...");
  if(peer)peer.destroy();
  peer=new Peer(PREFIX+code);
- peer.on("open",()=>{isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";$("go").hidden=false});
+ peer.on("disconnected",()=>{if(isHost&&!peer.destroyed)peer.reconnect()});
+ peer.on("open",()=>{if(isHost)return;isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";$("go").hidden=$("limit").hidden=false});
  peer.on("connection",c=>{
   let id;
   c.on("open",()=>{
    id=[1,2,3,4,5].find(i=>!conns[i]);
    if(!id){c.send({t:"full"});setTimeout(()=>c.close(),500);return}
-   conns[id]=c;c.send({t:"id",id});info();
+   conns[id]=c;c.send({t:"id",id});lateJoin(id);info();
   });
   c.on("data",d=>{
    if(!id)return;
@@ -174,11 +187,11 @@ function joinRoom(){
  if(peer)peer.destroy();
  peer=new Peer();
  peer.on("open",()=>{
-  conn=peer.connect(PREFIX+code);
+  conn=peer.connect(PREFIX+code,{reliable:true});
   conn.on("data",d=>{
    if(d.t==="id"){myId=d.id;$("room").textContent="Sala: "+code+" (eres J"+(d.id+1)+")"}
    if(d.t==="full"){say("La sala está llena.");lock(false)}
-   if(d.t==="s"){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg}
+   if(d.t==="s"){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg;secs=d.secs;$("room").textContent="Sala: "+code+" (eres J"+(myId+1)+"), "+d.n+"/6 conectados"}
   });
   conn.on("close",()=>{msg="";say("Se perdió la conexión con la sala.");lock(false)});
  });
@@ -210,6 +223,8 @@ addEventListener("blur",()=>{held=[];sendDir()});
 $("create").onclick=createRoom;
 $("join").onclick=joinRoom;
 $("go").onclick=e=>{e.target.blur();startRound()};
+$("limit").onchange=e=>e.target.blur();
+$("pad").oncontextmenu=e=>e.preventDefault();
 
 /* ---------- Dibujo ---------- */
 const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
@@ -220,9 +235,13 @@ function dude(p,dt,time){
  const k=isHost?1:Math.min(1,dt*18); // suaviza lo que llega por red
  v.x+=(p.x-v.x)*k;v.y+=(p.y-v.y)*k;
  if(p.inv>0&&Math.floor(time*12)%2)return;
- const x=v.x*T+20,y=v.y*T+20,s=p.moving?Math.sin(time*16)*4:0,c=COLORS[p.id],ex=DIRS[p.dir][0],skin="#f1b98b";
- ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(x,y+17,12,4,0,0,7);ctx.fill();
- rect(x-8,y+7,6,10+s/2,"#263a7a");rect(x+2,y+7,6,10-s/2,"#263a7a");   // piernas
+ const x=v.x*T+20,y=v.y*T+20,w=p.moving?Math.sin(time*14):0,s=w*5,c=COLORS[p.id],ex=DIRS[p.dir][0],skin="#f1b98b";
+ ctx.save();ctx.translate(x,y);ctx.scale(1.25,1.25);ctx.translate(-x,-y);
+ ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(x,y+20,13,4,0,0,7);ctx.fill();
+ for(const side of [-1,1]){
+  const lift=Math.max(0,w*side)*8,fx=x+side*5+ex*w*side*8;
+  rect(fx-3,y+7,6,10-lift,"#263a7a");rect(fx-5+ex*2,y+15-lift,10,6,"#111");
+ }
  rect(x-13,y-2+s,5,10,skin);rect(x+8,y-2-s,5,10,skin);                // brazos
  rect(x-9,y-3,18,13,c);rect(x-9,y+7,18,3,"#3e2723");                  // polo y correa
  disc(x,y-9,9,p.dir==="up"?"#5d3a1a":skin);                           // cabeza
@@ -233,13 +252,13 @@ function dude(p,dt,time){
   rect(x-3+ex*3,y-3,6,1.5,"#8d3b2f");
  }
  if(p.shield){ctx.strokeStyle="#7df9ff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,21,0,7);ctx.stroke()}
- ctx.font="bold 11px Arial";ctx.fillStyle="#fff";ctx.fillText("J"+(p.id+1),x,y-27);
+ ctx.font="bold 11px Arial";ctx.fillStyle="#fff";ctx.fillText("J"+(p.id+1),x,y-27);ctx.restore();
 }
 function draw(dt,time){
  ctx.save();ctx.textAlign="center";ctx.textBaseline="middle";
  rect(0,0,760,600,"#263238");
  if(!grid.length){
-  ctx.fillStyle="#fff";ctx.font="24px Arial";ctx.fillText("Crea o únete a una sala",380,300);ctx.restore();return;
+  ctx.fillStyle="#fff";ctx.font="24px Arial";ctx.fillText(msg?"Esperando que el anfitrión empiece…":"Crea o únete a una sala",380,300);ctx.restore();return;
  }
  if(booms.some(e=>e.t>BOOM-.2))ctx.translate(Math.random()*6-3,Math.random()*6-3); // temblor
  grid.forEach((row,y)=>row.forEach((v,x)=>{
@@ -281,6 +300,8 @@ function draw(dt,time){
 function hud(){
  const h=players.map(p=>`<span style="border-color:${COLORS[p.id]}">J${+p.id+1}${p.id===myId?" (tú)":""} ${p.alive?`💣${+p.max} 🔥${+p.r}${p.spd>3.6?" 👟":""}${p.shield?" 🛡️":""}`:"💀"}</span>`).join("");
  if(h!==hudText)$("hud").innerHTML=hudText=h;
+ const t=Math.ceil(secs),m=secs<0?"":"⏱ "+Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
+ if($("clock").textContent!==m)$("clock").textContent=m;
 }
 function frame(now){
  const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;
