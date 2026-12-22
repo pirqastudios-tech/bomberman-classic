@@ -38,8 +38,12 @@ select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-si
 </style>
 </head>
 <body>
-<h1>💣 MECHA LOCA</h1>
+<h1>💣 MECHA LOCA <small>v8</small></h1>
 <div id="status">Pon tu nombre, elige personaje y crea o únete a una sala</div>
+<script>
+addEventListener("error",e=>{window.failed=1;document.getElementById("status").textContent=e.message?"Error: "+e.message+" (línea "+e.lineno+")":"No se pudo cargar la conexión. Recarga la página."},true);
+addEventListener("load",()=>{if(!window.ready&&!window.failed)document.getElementById("status").textContent="El juego no cargó completo. Sube el archivo otra vez con Upload files."});
+</script>
 <button id="create">CREAR SALA</button>
 <input id="code" inputmode="numeric" maxlength="6" placeholder="Código">
 <button id="join">UNIRSE</button>
@@ -58,7 +62,7 @@ select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-si
  <button id="bomb">💣</button>
 </div>
 <p>Teclado: flechas o WASD, Espacio pone bomba, E usa la habilidad<br>💣 más bombas, 🔥 más alcance, 👟 velocidad, 🛡️ escudo, 🥾 patear, 💀 maldición<br>Gana la serie quien llegue a 3 victorias</p>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -406,4 +410,118 @@ function dude(p,dt,time){
  const k=isHost?1:Math.min(1,dt*18);
  v.x+=(p.x-v.x)*k;v.y+=(p.y-v.y)*k;
  if(p.inv>0&&Math.floor(time*12)%2)return;
- figure(v.x*T+
+ figure(v.x*T+20,v.y*T+20,p,time,1.25);
+}
+function lobby(time){
+ ctx.fillStyle="#ffca28";ctx.font="bold 24px Arial";ctx.fillText("SALA DE ESPERA",380,28);
+ ctx.fillStyle="#fff";ctx.font="18px Arial";ctx.fillText(msg,380,62);
+ roster.forEach((r,i)=>{
+  const x=140+(i%3)*240,y=i<3?215:455;
+  figure(x,y,{...r,dir:"down",moving:true},time,3);
+  ctx.font="18px Arial";ctx.fillStyle="#ffca28";
+  ctx.fillText(CHARS[r.ch][0]+": "+CHARS[r.ch][1],x,y+88);
+  if(wins[r.id])ctx.fillText("🏆 "+wins[r.id],x,y+112);
+ });
+}
+const marks={};
+let prev=[],debris=[];
+function draw(dt,time){
+ ctx.save();ctx.textAlign="center";ctx.textBaseline="middle";
+ rect(0,0,760,600,"#263238");
+ if(!run&&msg&&roster.length){lobby(time);ctx.restore();return}
+ if(!grid.length){
+  ctx.fillStyle="#fff";ctx.font="24px Arial";ctx.fillText(msg?"Esperando que el anfitrión empiece…":"Crea o únete a una sala",380,300);ctx.restore();return;
+ }
+ if(booms.some(e=>e.t>BOOM-.2))ctx.translate(Math.random()*6-3,Math.random()*6-3); // temblor
+ for(const e of booms)for(const [x,y] of e.c)marks[x+","+y]=time;
+ grid.forEach((row,y)=>row.forEach((v,x)=>{
+  const X=x*T,Y=y*T,n=(x*37+y*91)%11,age=time-marks[x+","+y];
+  rect(X,Y,T,T,(x+y)%2?"#7cb342":"#86bf47");
+  if(prev[y]&&prev[y][x]===2&&v!==2&&booms.some(e=>e.c.some(([a,b])=>a===x&&b===y)))debris.push({x:X+20,y:Y+20,t:time});
+  if(n<4){rect(X+8+n*5,Y+26,2,6,"#558b2f");rect(X+12+n*5,Y+28,2,5,"#558b2f")}
+  if(n===5){disc(X+28,Y+12,3,"#fff");disc(X+28,Y+12,1.3,"#fdd835")}
+  if(age<6)disc(X+20,Y+20,15,`rgba(30,20,10,${.45*(1-age/6)})`); // quemadura
+  if(v===1){ // piedra con relieve
+   rect(X,Y,T,T,"#37474f");rect(X+1,Y+1,38,33,"#90a4ae");rect(X+3,Y+3,34,4,"#cfd8dc");rect(X+5,Y+10,30,20,"#78909c");
+  }
+  if(v===2){ // caja de madera
+   rect(X+2,Y+2,36,37,"#5d3418");rect(X+5,Y+5,30,29,"#b9834f");
+   for(const l of [14,24])rect(X+5,Y+l,30,2,"#8d5a3b");
+   ctx.strokeStyle="#8d5a3b";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(X+7,Y+32);ctx.lineTo(X+33,Y+7);ctx.stroke();
+   for(const a of [8,32])for(const b of [8,31])disc(X+a,Y+b,1.8,"#eee");
+  }
+  if(v>2){ // mejora que flota y brilla
+   const f=Math.sin(time*4+x)*3;
+   disc(X+20,Y+20,18+f/2,"#fff59d88");disc(X+20,Y+20+f,14,"#fff");
+   ctx.font="18px Arial";ctx.fillStyle="#000";ctx.fillText(ITEMS[v],X+20,Y+22+f);
+  }
+ }));
+ prev=grid.map(r=>[...r]);
+ // Zona de peligro: muestra por dónde va a explotar
+ for(const b of bombs){
+  const blink=b.t<1&&Math.floor(time*12)%2;
+  ctx.fillStyle="rgba(255,40,0,"+(blink?.55:.15+.2*(1-b.t/FUSE))+")";
+  for(const [x,y] of cellsOf(b))ctx.fillRect(x*T+3,y*T+3,34,34);
+ }
+ for(const b of bombs){
+  const age=FUSE-b.t,X=b.x*T+20,Y=b.y*T+23,r=13+Math.sin(age*(5+age*3))*2.5;
+  disc(X,Y,r,b.t<1&&Math.floor(time*12)%2?"#d32f2f":"#111");disc(X-5,Y-5,3,"#fff8");
+  const fx=X+3+b.t*4,fy=Y-r-6; // la mecha se acorta
+  ctx.strokeStyle="#d7b37a";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(X,Y-r);ctx.quadraticCurveTo(X+3,Y-r-10,fx,fy);ctx.stroke();
+  disc(fx,fy,3+Math.random()*3,Math.random()<.5?"#ffeb3b":"#ff9800");
+  ctx.font="bold 13px Arial";ctx.fillStyle="#fff";ctx.fillText(Math.ceil(b.t),X,Y+1);
+ }
+ for(const e of booms)disc(e.c[0][0]*T+20,e.c[0][1]*T+20,75,"#ffd54f44");
+ // Explosión en capas con chispas
+ for(const [radius,color] of [[23,"#ff5722"],[16,"#ffb300"],[8,"#fffde7"]])
+  for(const e of booms){
+   const k=Math.min(1,Math.max(0,1-e.t/BOOM)),size=Math.sin((.15+.85*k)*Math.PI);
+   for(const [x,y] of e.c)disc(x*T+20,y*T+20,radius*size*(1+Math.random()*.15),color);
+  }
+ for(const e of booms){
+  const k=Math.min(1,Math.max(0,1-e.t/BOOM));
+  for(const [x,y] of e.c)for(let i=0;i<4;i++){
+   const a=i*1.57+x+y;disc(x*T+20+Math.cos(a)*k*30,y*T+20+Math.sin(a)*k*30,3*(1-k),"#fff176");
+  }
+ }
+ for(const key in marks){ // humo
+  const a=time-marks[key];
+  if(a>.05&&a<1.1){const [x,y]=key.split(",").map(Number);disc(x*T+20+Math.sin(a*6+x)*4,y*T+18-a*22,6+a*9,`rgba(80,80,80,${.5*(1-a/1.1)})`)}
+ }
+ debris=debris.filter(d=>time-d.t<.7);
+ for(const d of debris){ // astillas
+  const a=time-d.t;
+  for(let i=0;i<6;i++)rect(d.x+Math.cos(i*1.05)*a*70,d.y+Math.sin(i*1.05)*a*50-a*90+a*a*190,6,4,i%2?"#b9834f":"#5d3418");
+ }
+ players.filter(p=>p.alive).sort((a,b)=>a.y-b.y).forEach(p=>dude(p,dt,time));
+ ctx.restore();
+}
+function hud(){
+ const h=players.map(p=>`<span style="border-color:${COLORS[p.id]}">${clean(p.name)}${p.id===myId?" (tú)":""} ${p.alive?`💣${+p.max} 🔥${+p.r}${p.spd>3.6?" 👟":""}${p.shield?" 🛡️":""}${p.kick?" 🥾":""}${p.curse?" 💀":""}`:"💀"}${wins[p.id]?" 🏆"+Number(wins[p.id]):""}</span>`).join("");
+ if(h!==hudText)$("hud").innerHTML=hudText=h;
+ const t=Math.ceil(secs),m=secs<0?"":"⏱ "+Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
+ if($("clock").textContent!==m)$("clock").textContent=m;
+ const me=players.find(q=>q.id===myId),b=run&&me&&me.cd>0?String(Math.ceil(me.cd)):"⚡";
+ if($("power").textContent!==b)$("power").textContent=b;
+}
+function frame(now){
+ const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;
+ if(isHost){
+  profiles[0]=mine();roster=[0,...Object.keys(conns).map(Number)].map(id=>({id,...prof(id)}));
+  update(dt);
+  if((sendT+=dt)>.033){sendT=0;broadcast()}
+ }else{
+  bombs.forEach(b=>b.t=Math.max(0,b.t-dt));booms.forEach(e=>e.t-=dt);
+ }
+ draw(dt,now/1000);hud();sounds();document.body.classList.toggle("in",!!msg);
+ if(msg){
+  const s=msg+(run&&!players.some(p=>p.id===myId)?" Entras en la próxima ronda.":"");
+  if($("status").textContent!==s)say(s);
+ }
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.ready=true;
+</script>
+</body>
+</html>
