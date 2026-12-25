@@ -43,7 +43,7 @@ select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-si
 </style>
 </head>
 <body>
-<h1>💣 MECHA LOCA <small>v12</small></h1>
+<h1>💣 MECHA LOCA <small>v13</small></h1>
 <div id="status">Pon tu nombre, elige personaje y crea o únete a una sala</div>
 <script>
 addEventListener("error",e=>{window.failed=1;document.getElementById("status").textContent=e.message?"Error: "+e.message+" (línea "+e.lineno+")":"No se pudo cargar la conexión. Recarga la página."},true);
@@ -361,19 +361,73 @@ function update(dt){
 
 /* ---------- Conexión (hasta 6 jugadores) ---------- */
 function lock(v){$("create").disabled=$("join").disabled=v;if(v)document.activeElement.blur()}
-function broadcast(){
- for(const c of Object.values(conns))if(c.open)c.send({t:"s",g:grid,p:players,b:bombs,e:booms,run,msg,secs,wins,roster,map,f:floor,inc,tm,n:Object.keys(conns).length+1});
+// Respaldo: si la red bloquea la conexión directa, se juega a través de un servidor MQTT público
+const RELAY=window.RELAY_URL||"wss://broker.emqx.io:8084/mqtt";
+let relay=null,virt={},tick=0,accept=null;
+function mqtt(subs,onReady,onMsg,onDown){
+ const ws=new WebSocket(RELAY,"mqtt"),enc=new TextEncoder(),dec=new TextDecoder();
+ ws.binaryType="arraybuffer";
+ const str=s=>{const b=enc.encode(s);return [b.length>>8,b.length&255,...b]};
+ const pack=(type,body)=>{
+  if(ws.readyState!==1)return;
+  const len=[];let n=body.length;
+  do{const d=n%128;n=Math.floor(n/128);len.push(n?d|128:d)}while(n);
+  const out=new Uint8Array(1+len.length+body.length);
+  out[0]=type;out.set(len,1);out.set(body,1+len.length);ws.send(out);
+ };
+ let buf=new Uint8Array(0),timer;
+ ws.onopen=()=>{pack(16,[...str("MQTT"),4,2,0,30,...str("ml"+Math.random().toString(36).slice(2,10))]);timer=setInterval(()=>pack(192,[]),15000)};
+ ws.onmessage=e=>{
+  const add=new Uint8Array(e.data),all=new Uint8Array(buf.length+add.length);all.set(buf);all.set(add,buf.length);buf=all;
+  for(;;){
+   let n=0,m=1,i=1,d;
+   do{if(i>=buf.length)return;d=buf[i++];n+=(d&127)*m;m*=128}while(d&128);
+   if(buf.length<i+n)return;
+   const type=buf[0]>>4,body=buf.slice(i,i+n);buf=buf.slice(i+n);
+   if(type===2)pack(130,[0,1,...subs.flatMap(s=>[...str(s),0])]);
+   if(type===9)onReady();
+   if(type===3){let o;try{o=JSON.parse(dec.decode(body.slice(2+body[0]*256+body[1])))}catch(_){continue}onMsg(o)}
+  }
+ };
+ ws.onclose=()=>{clearInterval(timer);onDown()};
+ return {
+  pub(topic,obj){const t=str(topic),q=enc.encode(JSON.stringify(obj)),b=new Uint8Array(t.length+q.length);b.set(t);b.set(q,t.length);pack(48,b)},
+  close(){ws.onclose=null;clearInterval(timer);ws.close()}
+ };
 }
+function broadcast(){
+ tick++;
+ const s={t:"s",g:grid,p:players,b:bombs,e:booms,run,msg,secs,wins,roster,map,f:tick%20?null:floor,inc,tm,n:Object.keys(conns).length+1};
+ let far=false;
+ for(const c of Object.values(conns)){if(c.relay)far=true;else if(c.open)c.send(s)}
+ if(far&&relay&&tick%2===0)relay.pub("mechaloca/"+roomCode+"/g",s);
+}
+function hostRelay(){
+ const base="mechaloca/"+roomCode;
+ relay=mqtt([base+"/h"],()=>{},m=>{
+  let c=virt[m.k];
+  if(!c){
+   if(m.t!=="hello")return;
+   c=virt[m.k]={relay:true,open:true,seen:Date.now(),h:{},on(e,f){this.h[e]=f},send:d=>relay.pub(base+"/g/"+m.k,d),close(){}};
+   accept(c);c.h.open();
+  }
+  c.seen=Date.now();c.h.data(m);
+ },()=>setTimeout(hostRelay,3000));
+}
+setInterval(()=>{ // quita a los jugadores de respaldo que se fueron
+ for(const k in virt){const c=virt[k];if(Date.now()-c.seen>15000){delete virt[k];c.h.close()}}
+},3000);
 function createRoom(){
  if(!window.Peer)return say("No se cargó la conexión. Revisa Internet y recarga.");
  const code=String(Math.floor(100000+Math.random()*900000));roomCode=code;
  const info=()=>$("room").textContent="Sala: "+code+" ("+(Object.keys(conns).length+1)+"/6 jugadores)";
+ const ready=()=>{
+  if(isHost)return;isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";
+  $("go").hidden=$("limit").hidden=$("invite").hidden=$("map").hidden=$("bots").hidden=$("teams").hidden=false;
+  hostRelay();
+ };
  lock(true);say("Creando sala...");
- if(peer)peer.destroy();
- peer=new Peer(PREFIX+code);
- peer.on("disconnected",()=>{if(isHost&&!peer.destroyed)peer.reconnect()});
- peer.on("open",()=>{if(isHost)return;isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";$("go").hidden=$("limit").hidden=$("invite").hidden=$("map").hidden=$("bots").hidden=$("teams").hidden=false});
- peer.on("connection",c=>{
+ accept=c=>{
   let id;
   c.on("open",()=>{
    id=[1,2,3,4,5].find(i=>!conns[i]);
@@ -391,31 +445,54 @@ function createRoom(){
    }
   });
   c.on("close",()=>{
-   if(!id)return;
+   if(!id||conns[id]!==c)return;
    delete conns[id];delete inputs[id];
    const p=players.find(q=>q.id===id);if(p){p.alive=false;p.gone=true}delete profiles[id];delete wins[id];
    info();
   });
+ };
+ if(peer)peer.destroy();
+ peer=new Peer(PREFIX+code);
+ peer.on("disconnected",()=>{if(isHost&&!peer.destroyed)peer.reconnect()});
+ peer.on("open",ready);
+ peer.on("connection",accept);
+ peer.on("error",e=>{
+  if(isHost)return;
+  if(e.type==="unavailable-id"){say("Código ocupado, intenta otra vez.");lock(false)}else ready();
  });
- peer.on("error",e=>{say("Error de conexión: "+e.type);if(!isHost)lock(false)});
 }
 function joinRoom(){
  const code=$("code").value.trim();
  if(!/^\d{6}$/.test(code))return say("Escribe el código de 6 cifras.");
  if(!window.Peer)return say("No se cargó la conexión. Revisa Internet.");
- lock(true);say("Conectando...");
- if(peer)peer.destroy();
- peer=new Peer();
- peer.on("open",()=>{
-  conn=peer.connect(PREFIX+code,{reliable:true});
-  conn.on("data",d=>{
-   if(d.t==="id"){myId=d.id;sendMe();$("room").textContent="Sala: "+code+" (eres J"+(d.id+1)+")"}
-   if(d.t==="full"){say("La sala está llena.");lock(false)}
-   if(d.t==="s"){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg;secs=d.secs;wins=d.wins;roster=d.roster;map=d.map;floor=d.f||[];inc=d.inc||[];tm=d.tm;$("room").textContent="Sala: "+code+" (eres J"+(myId+1)+"), "+d.n+"/6 conectados"}
+ lock(true);msg="";say("Conectando...");
+ if(peer)peer.destroy();if(relay)relay.close();
+ let done=false,backup=false,timer;
+ const room=n=>$("room").textContent="Sala: "+code+" (eres J"+(myId+1)+(backup?", respaldo":"")+")"+(n?", "+n+"/6 conectados":"");
+ const fail=t=>{msg="";say(t);lock(false)};
+ const bind=c=>{
+  c.on("data",d=>{
+   if(d.t==="id"){done=true;clearTimeout(timer);myId=d.id;sendMe();room()}
+   if(d.t==="full"){done=true;clearTimeout(timer);fail("La sala está llena.")}
+   if(d.t==="s"&&done){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg;secs=d.secs;wins=d.wins;roster=d.roster;map=d.map;if(d.f)floor=d.f;inc=d.inc||[];tm=d.tm;room(d.n)}
   });
-  conn.on("close",()=>{msg="";say("Se perdió la conexión con la sala.");lock(false)});
- });
- peer.on("error",e=>{say("No se pudo conectar: "+e.type);lock(false)});
+  c.on("close",()=>fail("Se perdió la conexión con la sala."));
+ };
+ const useRelay=()=>{
+  if(backup||done)return;backup=true;clearTimeout(timer);peer.destroy();
+  say("Probando por el servidor de respaldo...");
+  const base="mechaloca/"+code,k=Math.random().toString(36).slice(2,8);
+  const c={open:false,seen:0,h:{},on(e,f){this.h[e]=f},send:d=>relay.pub(base+"/h",{...d,k})};
+  const down=()=>{if(c.open){c.open=false;clearInterval(beat);c.h.close()}};
+  conn=c;bind(c);
+  relay=mqtt([base+"/g",base+"/g/"+k],()=>{c.open=true;c.send({t:"hello"})},d=>{c.seen=Date.now();c.h.data(d)},down);
+  const beat=setInterval(()=>{if(c.open){c.send({t:"ping"});if(c.seen&&Date.now()-c.seen>25000){relay.close();down()}}},3000);
+  timer=setTimeout(()=>{if(!done){clearInterval(beat);relay.close();fail("No se pudo entrar. Revisa el código y que el anfitrión tenga el juego abierto.")}},10000);
+ };
+ peer=new Peer();
+ peer.on("open",()=>{conn=peer.connect(PREFIX+code,{reliable:true});bind(conn)});
+ peer.on("error",useRelay);
+ timer=setTimeout(useRelay,7000);
 }
 
 /* ---------- Controles ---------- */
