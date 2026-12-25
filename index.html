@@ -14,6 +14,7 @@ input{padding:10px;border-radius:8px;width:110px;font-size:17px;text-align:cente
 #status{color:#8df5a2;margin:6px}
 canvas{display:block;width:min(100%,760px);height:auto;margin:6px auto;border-radius:8px}
 select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-size:22px;font-weight:bold}
+#menu{display:none}
 #hud span{display:inline-block;margin:2px 4px;padding:3px 8px;background:#1f2d3a;border-left:6px solid;font-size:13px}
 #pad{display:flex;justify-content:center;align-items:center;gap:18px}
 #pad button{margin:0;padding:0;font-size:30px;touch-action:none}
@@ -34,11 +35,15 @@ select{padding:9px;border-radius:8px;font-size:15px}#clock{color:#ffca28;font-si
  #joy,#cross{position:fixed;left:14px;bottom:14px}
  #pad #bomb{position:fixed;right:20px;bottom:18px}
  #pad #power{position:fixed;right:122px;bottom:18px}
+ .play #top{display:none}
+ .play.menu #top{display:block;position:fixed;right:4px;top:44px;width:176px;z-index:5;background:#101820f2;padding:6px;border-radius:10px;max-height:calc(100dvh - 54px);overflow:auto}
+ .play #menu{display:block;position:fixed;right:4px;top:4px;z-index:6;margin:0;padding:6px 14px}
+ .play #clock{position:fixed;right:110px;top:8px;font-size:16px;z-index:5}
 }
 </style>
 </head>
 <body>
-<h1>💣 MECHA LOCA <small>v11</small></h1>
+<h1>💣 MECHA LOCA <small>v12</small></h1>
 <div id="status">Pon tu nombre, elige personaje y crea o únete a una sala</div>
 <script>
 addEventListener("error",e=>{window.failed=1;document.getElementById("status").textContent=e.message?"Error: "+e.message+" (línea "+e.lineno+")":"No se pudo cargar la conexión. Recarga la página."},true);
@@ -49,10 +54,11 @@ addEventListener("load",()=>{if(!window.ready&&!window.failed)document.getElemen
 <button id="join">UNIRSE</button>
 <div id="top">
 <input id="nick" maxlength="8" placeholder="Tu nombre"> <select id="char"></select>
-<div><button id="go" hidden>▶ EMPEZAR PARTIDA</button><select id="limit" hidden><option value="0">Sin tiempo</option><option value="60">1 min</option><option value="120" selected>2 min</option><option value="180">3 min</option><option value="300">5 min</option></select><select id="map" hidden><option value="0">Jardín</option><option value="1">Nieve</option><option value="2">Desierto</option><option value="3">Fábrica</option></select><select id="bots" hidden><option value="0">Sin bots</option><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option><option value="5">5 bots</option></select><button id="invite" hidden>📲 Invitar</button></div>
+<div><button id="go" hidden>▶ EMPEZAR PARTIDA</button><select id="limit" hidden><option value="0">Sin tiempo</option><option value="60">1 min</option><option value="120" selected>2 min</option><option value="180">3 min</option><option value="300">5 min</option></select><select id="map" hidden><option value="0">Jardín</option><option value="1">Nieve</option><option value="2">Desierto</option><option value="3">Fábrica</option></select><select id="bots" hidden><option value="0">Sin bots</option><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option><option value="5">5 bots</option></select><select id="teams" hidden><option value="0">Todos contra todos</option><option value="1">Equipos 🔴 vs 🔵</option></select><button id="invite" hidden>📲 Invitar</button></div>
 <div><button id="full">⛶ Pantalla completa</button><button id="mode"></button></div>
-<div id="clock"></div>
 </div>
+<div id="clock"></div>
+<button id="menu">☰ Menú</button>
 <div id="room"></div>
 <div id="hud"></div>
 <canvas id="game" width="760" height="600"></canvas>
@@ -61,7 +67,7 @@ addEventListener("load",()=>{if(!window.ready&&!window.failed)document.getElemen
  <button id="power">⚡</button>
  <button id="bomb">💣</button>
 </div>
-<p>Teclado: flechas o WASD, Espacio pone bomba, E usa la habilidad<br>💣 más bombas, 🔥 más alcance, 👟 velocidad, 🛡️ escudo, 🥾 patear, 💀 maldición<br>Gana la serie quien llegue a 3 victorias</p>
+<p>Teclado: flechas o WASD, Espacio pone bomba, E usa la habilidad<br>💣 más bombas, 🔥 más alcance, 👟 velocidad, 🛡️ escudo, 🥾 patear, 🧤 lanzar (pon bomba sobre tu bomba), 💀 maldición<br>👻 Si pierdes, 💣 lanza cajas a tus rivales<br>Gana la serie quien llegue a 3 victorias</p>
 <script>/* PeerJS 1.5.4
 Copyright (c) 2015 Michelle Bu and Eric Zhang, http://peerjs.com
 
@@ -103,12 +109,13 @@ const COLS=19,ROWS=15,T=40,FUSE=3,BOOM=.6,PREFIX="mechaloca-";
 const COLORS=["#e53935","#1e88e5","#2e7d32","#fdd835","#8e24aa","#fb8c00"];
 const SPAWN=[[1,1],[17,13],[17,1],[1,13],[9,1],[9,13]];
 const DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
-const ITEMS={3:"💣",4:"🔥",5:"👟",6:"🛡️",7:"🥾",8:"💀"};
+const ITEMS={3:"💣",4:"🔥",5:"👟",6:"🛡️",7:"🥾",8:"💀",9:"🧤"};
 let peer,conn,isHost=false,myId=0,conns={},inputs={};
 let grid=[],players=[],bombs=[],booms=[],run=false,msg="";
 let secs=-1,wins={},sd=0,audio,heard={b:0,e:0,s:0,run:false};
 const CHARS=[["Obrero","pone una caja"],["Ninja","salta 3 casillas"],["Pirata","detona sus bombas"],["Chef","turbo"],["Exploradora","escudo"],["Robot","congela rivales"]];
-let profiles={},roster=[],roomCode="",map=0;
+let profiles={},roster=[],roomCode="",map=0,tm=0,floor=[],inc=[];
+const PORT=[[3,7],[15,7],[9,3],[9,11]];
 const MAPS=[[.65,"#7cb342","#86bf47"],[.5,"#e3f2fd","#cfe8fb"],[.45,"#e0b96a","#d8ad5c"],[.75,"#607d8b","#6b8794"]];
 const botIds=()=>[1,2,3,4,5].filter(i=>!conns[i]).slice(0,+$("bots").value);
 const botProf=id=>({name:"Bot "+id,ch:id%6});
@@ -130,7 +137,7 @@ function think(p){ // decide el movimiento de un bot
  for(const e of booms)for(const c of e.c)fire.add(c+"");
  if(Math.random()<.01&&p.ch>2)power(p.id);
  if(danger.has(here)||fire.has(here))return bfs(x,y,(a,b)=>!danger.has(a+","+b)&&!fire.has(a+","+b),k=>fire.has(k))?.first;
- const useful=(a,b)=>Object.values(DIRS).some(([dx,dy])=>grid[b+dy][a+dx]===2)||players.some(q=>q!==p&&q.alive&&Math.abs(Math.round(q.x)-a)+Math.abs(Math.round(q.y)-b)<=1);
+ const useful=(a,b)=>Object.values(DIRS).some(([dx,dy])=>grid[b+dy][a+dx]===2)||players.some(q=>q!==p&&q.alive&&(!tm||q.id%2!==p.id%2)&&Math.abs(Math.round(q.x)-a)+Math.abs(Math.round(q.y)-b)<=1);
  if(useful(x,y)&&!bombs.some(b=>b.o===p.id)){
   const own=new Set(cellsOf({x,y,r:p.r}).map(String));
   const esc=bfs(x,y,(a,b)=>!own.has(a+","+b)&&!danger.has(a+","+b),k=>fire.has(k));
@@ -201,9 +208,15 @@ function buildMap(){
   if(v===2&&Math.abs(x-sx)+Math.abs(y-sy)<3)r[x]=0;
  }));
 }
-const newPlayer=id=>({id,x:SPAWN[id][0],y:SPAWN[id][1],alive:true,max:1,r:1,spd:3.6,shield:false,inv:0,dir:"down",moving:false,cd:0,turbo:0,stun:0,kick:false,curse:0,ct:0,...prof(id)});
+const newPlayer=id=>({id,x:SPAWN[id][0],y:SPAWN[id][1],alive:true,max:1,r:1,spd:3.6,shield:false,inv:0,dir:"down",moving:false,cd:0,turbo:0,stun:0,kick:false,glove:false,pt:0,gcd:0,curse:0,ct:0,...prof(id)});
+function buildFloor(){ // hielo, portales y cintas
+ floor=Array.from({length:ROWS},()=>Array(COLS).fill(0));
+ if(map===1)for(let y=1;y<ROWS-1;y++)for(let x=1;x<COLS-1;x++)if(Math.random()<.55)floor[y][x]=1;
+ if(map===2)for(const [x,y] of PORT){floor[y][x]=2;grid[y][x]=0}
+ if(map===3)for(let x=3;x<=15;x++){floor[5][x]=6;floor[9][x]=5}
+}
 function startRound(){
- map=+$("map").value||0;buildMap();bombs=[];booms=[];view={};
+ map=+$("map").value||0;buildMap();buildFloor();tm=+$("teams").value||0;inc=[];bombs=[];booms=[];view={};
  players=[0,...Object.keys(conns).map(Number)].map(newPlayer).concat(botIds().map(id=>({...newPlayer(id),...botProf(id),bot:true})));
  secs=+$("limit").value||-1;sd=0;
  if(Object.values(wins).some(v=>v>=3))wins={};
@@ -228,12 +241,30 @@ function move(p,dir,d){
  if(blocked&&(n-cur)*s>0)n=(a-cur)*s>0?a:cur;
  if(h){p.x=n;p.y=b}else{p.y=n;p.x=b}
 }
+function ghostThrow(p){ // los eliminados lanzan cajas
+ if(p.gcd>0||p.gone)return;
+ const alive=players.filter(q=>q.alive);if(!alive.length)return;
+ for(let k=0;k<14;k++){
+  const t=alive[Math.floor(Math.random()*alive.length)],x=Math.round(t.x)+Math.floor(Math.random()*5)-2,y=Math.round(t.y)+Math.floor(Math.random()*5)-2;
+  if(x>0&&y>0&&x<COLS-1&&y<ROWS-1&&grid[y][x]===0&&!bombs.some(b=>b.x===x&&b.y===y)&&!inc.some(c=>c.x===x&&c.y===y)){inc.push({x,y,t:1.3});p.gcd=6;return}
+ }
+}
 function drop(id){
  const p=players.find(q=>q.id===id);
- if(!run||!p||!p.alive||p.stun>0)return;
- const x=Math.round(p.x),y=Math.round(p.y);
- if(bombs.filter(b=>b.o===id).length<p.max&&!bombs.some(b=>b.x===x&&b.y===y))
-  bombs.push({x,y,t:FUSE,r:p.r,o:id});
+ if(!run||!p)return;
+ if(!p.alive){ghostThrow(p);return}
+ if(p.stun>0)return;
+ const x=Math.round(p.x),y=Math.round(p.y),here=bombs.find(b=>b.x===x&&b.y===y);
+ if(here){ // con guante: lanza tu bomba por encima de todo
+  if(!p.glove||here.o!==id||here.vx||here.vy)return;
+  const [dx,dy]=DIRS[p.dir];
+  for(const n of [3,4,2]){
+   const a=x+dx*n,b=y+dy*n;
+   if(a>0&&b>0&&a<COLS-1&&b<ROWS-1&&grid[b][a]===0&&!bombs.some(o=>o!==here&&o.x===a&&o.y===b)){here.x=a;here.y=b;return}
+  }
+  return;
+ }
+ if(bombs.filter(b=>b.o===id).length<p.max)bombs.push({x,y,t:FUSE,r:p.r,o:id});
 }
 function cellsOf(b){
  const c=[[b.x,b.y]];
@@ -251,7 +282,7 @@ function explode(b){
  bombs.splice(bombs.indexOf(b),1);
  for(const [x,y] of c){
   const v=grid[y][x];
-  if(v===2)grid[y][x]=Math.random()<.35?3+Math.floor(Math.random()*6):0;
+  if(v===2)grid[y][x]=Math.random()<.35?3+Math.floor(Math.random()*7):0;
   else if(v>2)grid[y][x]=0;
   for(const o of bombs)if(o.x===x&&o.y===y)o.t=Math.min(o.t,.08); // reacción en cadena
  }
@@ -268,15 +299,26 @@ function update(dt){
    b.x=x;b.y=y;if(booms.some(e=>e.c.some(([i,j])=>i===x&&j===y)))b.t=0;
   }else b.vx=b.vy=0;
  }
+ for(const b of bombs){ // las cintas también mueven bombas
+  const f=(floor[b.y]||[])[b.x];
+  if(f>=3&&!(b.vx||b.vy)&&(b.cv=(b.cv||0)+dt)>.6){
+   b.cv=0;const [dx,dy]=[[0,-1],[0,1],[-1,0],[1,0]][f-3],x=b.x+dx,y=b.y+dy;
+   if(grid[y]&&grid[y][x]===0&&!bombs.some(o=>o.x===x&&o.y===y)){b.x=x;b.y=y}
+  }
+ }
+ for(const c of inc){
+  if((c.t-=dt)<=0&&grid[c.y][c.x]===0&&!bombs.some(b=>b.x===c.x&&b.y===c.y)&&!players.some(q=>q.alive&&Math.round(q.x)===c.x&&Math.round(q.y)===c.y))grid[c.y][c.x]=2;
+ }
+ inc=inc.filter(c=>c.t>0);
  for(const b of [...bombs])if((b.t-=dt)<=0)explode(b);
  booms.forEach(e=>e.t-=dt);booms=booms.filter(e=>e.t>0);
  for(const p of players){
-  if(!p.alive)continue;
+  if(!p.alive){p.gcd-=dt;continue}
   p.cd-=dt;p.turbo-=dt;p.stun-=dt;
   if(p.bot)inputs[p.id]=think(p);
   let d=p.stun>0?null:inputs[p.id];
   if(!p.bot&&p.stun<=0){ // la nieve resbala
-   if(d){p.last=d;p.glide=.25}else if(map===1&&(p.glide-=dt)>0)d=p.last;
+   if(d){p.last=d;p.glide=.25}else if((floor[Math.round(p.y)]||[])[Math.round(p.x)]===1&&(p.glide-=dt)>0)d=p.last;
   }
   if((p.ct-=dt)<=0)p.curse=0;
   if(p.curse===1&&d)d={up:"down",down:"up",left:"right",right:"left"}[d];
@@ -290,9 +332,12 @@ function update(dt){
     if(o&&(p.x-cx)*dx+(p.y-cy)*dy>-.1){o.vx=dx;o.vy=dy;o.m=.09}
    }
   }
-  const x=Math.round(p.x),y=Math.round(p.y),v=grid[y][x];
+  const x=Math.round(p.x),y=Math.round(p.y),v=grid[y][x],f=(floor[y]||[])[x];
+  p.pt-=dt;
+  if(f===2&&p.pt<=0){const k=PORT.findIndex(q=>q[0]===x&&q[1]===y),o=PORT[k^1];if(k>=0&&o&&!bombs.some(b=>b.x===o[0]&&b.y===o[1])){p.x=o[0];p.y=o[1];p.pt=1.2}}
+  if(f>=3)move(p,["up","down","left","right"][f-3],1.6*dt);
   if(v>2){
-   if(v===3)p.max++;if(v===4)p.r++;if(v===5)p.spd=Math.min(6,p.spd+.6);if(v===6)p.shield=true;if(v===7)p.kick=true;if(v===8){p.curse=1+Math.floor(Math.random()*3);p.ct=8}
+   if(v===3)p.max++;if(v===4)p.r++;if(v===5)p.spd=Math.min(6,p.spd+.6);if(v===6)p.shield=true;if(v===7)p.kick=true;if(v===9)p.glove=true;if(v===8){p.curse=1+Math.floor(Math.random()*3);p.ct=8}
    grid[y][x]=0;
   }
   if(p.inv<=0&&booms.some(e=>e.c.some(([a,b])=>a===x&&b===y))){
@@ -300,12 +345,16 @@ function update(dt){
   }
  }
  const alive=players.filter(p=>p.alive),over=secs===0;
- if(over||(alive.length<=(players.length>1?1:0)&&!booms.length)){
-  run=false;bombs=[];booms=[];alive.forEach(p=>p.moving=false);
-  if(players.length>1&&alive.length===1)wins[alive[0].id]=(wins[alive[0].id]||0)+1;
-  msg=over&&alive.length>1?"⏰ ¡Tiempo! Empate: "+alive.map(p=>p.name).join(", "):players.length<2?"Fin de la práctica":alive[0]?"🏆 ¡Gana "+alive[0].name+"!":"¡Empate!";
-  const champ=alive.length===1&&wins[alive[0].id]>=3;
-  if(champ)msg="👑 ¡"+alive[0].name+" es campeón de la serie!";
+ const tmOn=tm&&new Set(players.map(q=>q.id%2)).size>1;
+ const left=tmOn?new Set(alive.map(q=>q.id%2)).size:alive.length;
+ if(over||(left<=(players.length>1?1:0)&&!booms.length)){
+  run=false;bombs=[];booms=[];inc=[];alive.forEach(p=>p.moving=false);
+  const winners=left!==1?[]:tmOn?players.filter(q=>q.id%2===alive[0].id%2):alive;
+  winners.forEach(q=>wins[q.id]=(wins[q.id]||0)+1);
+  const nm=tmOn?"el equipo "+(alive[0]&&alive[0].id%2?"🔵":"🔴"):alive[0]&&alive[0].name;
+  msg=over&&!winners.length&&alive.length>1?"⏰ ¡Tiempo! Empate: "+alive.map(p=>p.name).join(", "):players.length<2?"Fin de la práctica":winners.length?"🏆 ¡Gana "+nm+"!":"¡Empate!";
+  const champ=winners.some(q=>wins[q.id]>=3);
+  if(champ)msg="👑 ¡"+nm+" gana la serie!";
   $("go").textContent=champ?"🏆 NUEVA SERIE":"▶ SIGUIENTE RONDA";
  }
 }
@@ -313,7 +362,7 @@ function update(dt){
 /* ---------- Conexión (hasta 6 jugadores) ---------- */
 function lock(v){$("create").disabled=$("join").disabled=v;if(v)document.activeElement.blur()}
 function broadcast(){
- for(const c of Object.values(conns))if(c.open)c.send({t:"s",g:grid,p:players,b:bombs,e:booms,run,msg,secs,wins,roster,map,n:Object.keys(conns).length+1});
+ for(const c of Object.values(conns))if(c.open)c.send({t:"s",g:grid,p:players,b:bombs,e:booms,run,msg,secs,wins,roster,map,f:floor,inc,tm,n:Object.keys(conns).length+1});
 }
 function createRoom(){
  if(!window.Peer)return say("No se cargó la conexión. Revisa Internet y recarga.");
@@ -323,7 +372,7 @@ function createRoom(){
  if(peer)peer.destroy();
  peer=new Peer(PREFIX+code);
  peer.on("disconnected",()=>{if(isHost&&!peer.destroyed)peer.reconnect()});
- peer.on("open",()=>{if(isHost)return;isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";$("go").hidden=$("limit").hidden=$("invite").hidden=$("map").hidden=$("bots").hidden=false});
+ peer.on("open",()=>{if(isHost)return;isHost=true;myId=0;info();msg="Sala lista. El anfitrión pulsa EMPEZAR.";$("go").hidden=$("limit").hidden=$("invite").hidden=$("map").hidden=$("bots").hidden=$("teams").hidden=false});
  peer.on("connection",c=>{
   let id;
   c.on("open",()=>{
@@ -362,7 +411,7 @@ function joinRoom(){
   conn.on("data",d=>{
    if(d.t==="id"){myId=d.id;sendMe();$("room").textContent="Sala: "+code+" (eres J"+(d.id+1)+")"}
    if(d.t==="full"){say("La sala está llena.");lock(false)}
-   if(d.t==="s"){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg;secs=d.secs;wins=d.wins;roster=d.roster;map=d.map;$("room").textContent="Sala: "+code+" (eres J"+(myId+1)+"), "+d.n+"/6 conectados"}
+   if(d.t==="s"){grid=d.g;players=d.p;bombs=d.b;booms=d.e;run=d.run;msg=d.msg;secs=d.secs;wins=d.wins;roster=d.roster;map=d.map;floor=d.f||[];inc=d.inc||[];tm=d.tm;$("room").textContent="Sala: "+code+" (eres J"+(myId+1)+"), "+d.n+"/6 conectados"}
   });
   conn.on("close",()=>{msg="";say("Se perdió la conexión con la sala.");lock(false)});
  });
@@ -405,8 +454,9 @@ addEventListener("keyup",e=>{const k=KEYS[e.code];if(!k)return;e.preventDefault(
 addEventListener("blur",()=>{held=[];sendDir()});
 $("create").onclick=createRoom;
 $("join").onclick=joinRoom;
-$("go").onclick=e=>{e.target.blur();startRound()};
-$("limit").onchange=$("map").onchange=$("bots").onchange=e=>e.target.blur();
+$("go").onclick=e=>{e.target.blur();document.body.classList.remove("menu");startRound()};
+$("menu").onclick=e=>{e.target.blur();document.body.classList.toggle("menu")};
+$("limit").onchange=$("map").onchange=$("bots").onchange=$("teams").onchange=e=>e.target.blur();
 $("pad").oncontextmenu=e=>e.preventDefault();
 $("power").onpointerdown=e=>{e.preventDefault();special()};
 function setMode(arrows){
@@ -465,6 +515,7 @@ function figure(x,y,p,time,k){
  const w=p.moving?Math.sin(time*14):0,s=w*5,c=COLORS[p.id],ex=DIRS[p.dir][0],skin=p.ch===5?"#b0bec5":"#f1b98b";
  ctx.save();ctx.translate(x,y);ctx.scale(k,k);ctx.translate(-x,-y);
  ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(x,y+20,13,4,0,0,7);ctx.fill();
+ if(tm){ctx.strokeStyle=p.id%2?"#40c4ff":"#ff5252";ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(x,y+20,16,6,0,0,7);ctx.stroke()}
  for(const side of [-1,1]){
   const lift=Math.max(0,w*side)*8,fx=x+side*5+ex*w*side*8;
   rect(fx-3,y+7,6,10-lift,"#263a7a");rect(fx-5+ex*2,y+15-lift,10,6,"#111");
@@ -511,6 +562,14 @@ function draw(dt,time){
  grid.forEach((row,y)=>row.forEach((v,x)=>{
   const X=x*T,Y=y*T,n=(x*37+y*91)%11,age=time-marks[x+","+y];
   rect(X,Y,T,T,MAPS[map][1+(x+y)%2]);
+  const fl=(floor[y]||[])[x];
+  if(fl===1){rect(X,Y,T,T,"#b3e5fc99");rect(X+6,Y+8,10,2,"#fff");rect(X+22,Y+26,9,2,"#fff")}
+  if(fl===2){const a=time*3;ctx.lineWidth=3;ctx.strokeStyle="#ba68c8";ctx.beginPath();ctx.arc(X+20,Y+20,14,a,a+4.5);ctx.stroke();ctx.strokeStyle="#4dd0e1";ctx.beginPath();ctx.arc(X+20,Y+20,8,-a,-a+4);ctx.stroke()}
+  if(fl>=3){
+   rect(X,Y,T,T,"#37474fcc");
+   const o=((time*20)%16)-8,dx=[0,0,-1,1][fl-3],dy=[-1,1,0,0][fl-3];
+   ctx.font="bold 20px Arial";ctx.fillStyle="#ffca28";ctx.fillText(["▲","▼","◀","▶"][fl-3],X+20+dx*o,Y+21+dy*o);
+  }
   if(prev[y]&&prev[y][x]===2&&v!==2&&booms.some(e=>e.c.some(([a,b])=>a===x&&b===y)))debris.push({x:X+20,y:Y+20,t:time});
   if(n<4&&!map){rect(X+8+n*5,Y+26,2,6,"#558b2f");rect(X+12+n*5,Y+28,2,5,"#558b2f")}
   if(n===5&&!map){disc(X+28,Y+12,3,"#fff");disc(X+28,Y+12,1.3,"#fdd835")}
@@ -531,6 +590,10 @@ function draw(dt,time){
   }
  }));
  prev=grid.map(r=>[...r]);
+ for(const c of inc){ // caja que va a caer
+  ctx.fillStyle="rgba(255,60,0,"+(.25+.3*Math.sin(time*14)**2)+")";ctx.fillRect(c.x*T+3,c.y*T+3,34,34);
+  ctx.font="bold 22px Arial";ctx.fillStyle="#fff";ctx.fillText("⚠️",c.x*T+20,c.y*T+21);
+ }
  // Zona de peligro: muestra por dónde va a explotar
  for(const b of bombs){
   const blink=b.t<1&&Math.floor(time*12)%2;
@@ -567,11 +630,15 @@ function draw(dt,time){
   const a=time-d.t;
   for(let i=0;i<6;i++)rect(d.x+Math.cos(i*1.05)*a*70,d.y+Math.sin(i*1.05)*a*50-a*90+a*a*190,6,4,i%2?"#b9834f":"#5d3418");
  }
+ players.filter(p=>!p.alive&&!p.gone&&run).forEach(p=>{ // fantasmas en el borde
+  const gx=(2+p.id*3)*T+20,gy=16+Math.sin(time*3+p.id)*3;
+  ctx.font="22px Arial";ctx.fillText("👻",gx,gy);ctx.font="bold 10px Arial";ctx.fillStyle="#fff";ctx.fillText(p.name,gx,gy+17);
+ });
  players.filter(p=>p.alive).sort((a,b)=>a.y-b.y).forEach(p=>dude(p,dt,time));
  ctx.restore();
 }
 function hud(){
- const h=players.map(p=>`<span style="border-color:${COLORS[p.id]}">${clean(p.name)}${p.id===myId?" (tú)":""} ${p.alive?`💣${+p.max} 🔥${+p.r}${p.spd>3.6?" 👟":""}${p.shield?" 🛡️":""}${p.kick?" 🥾":""}${p.curse?" 💀":""}`:"💀"}${wins[p.id]?" 🏆"+Number(wins[p.id]):""}</span>`).join("");
+ const h=players.map(p=>`<span style="border-color:${COLORS[p.id]}">${tm?(p.id%2?"🔵":"🔴"):""}${clean(p.name)}${p.id===myId?" (tú)":""} ${p.alive?`💣${+p.max} 🔥${+p.r}${p.spd>3.6?" 👟":""}${p.shield?" 🛡️":""}${p.kick?" 🥾":""}${p.glove?" 🧤":""}${p.curse?" 💀":""}`:"👻"}${wins[p.id]?" 🏆"+Number(wins[p.id]):""}</span>`).join("");
  if(h!==hudText)$("hud").innerHTML=hudText=h;
  const t=Math.ceil(secs),m=secs<0?"":"⏱ "+Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
  if($("clock").textContent!==m)$("clock").textContent=m;
@@ -581,15 +648,15 @@ function hud(){
 function frame(now){
  const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;
  if(isHost){
-  profiles[0]=mine();roster=[0,...Object.keys(conns).map(Number)].map(id=>({id,...prof(id)})).concat(botIds().map(id=>({id,...botProf(id)})));
+  if(!run)tm=+$("teams").value||0;profiles[0]=mine();roster=[0,...Object.keys(conns).map(Number)].map(id=>({id,...prof(id)})).concat(botIds().map(id=>({id,...botProf(id)})));
   update(dt);
   if((sendT+=dt)>.033){sendT=0;broadcast()}
  }else{
   bombs.forEach(b=>b.t=Math.max(0,b.t-dt));booms.forEach(e=>e.t-=dt);
  }
- draw(dt,now/1000);hud();sounds();document.body.classList.toggle("in",!!msg);
+ draw(dt,now/1000);hud();sounds();document.body.classList.toggle("in",!!msg);document.body.classList.toggle("play",!!run);
  if(msg){
-  const s=msg+(run&&!players.some(p=>p.id===myId)?" Entras en la próxima ronda.":"");
+  const mm=players.find(p=>p.id===myId),s=msg+(run&&!mm?" Entras en la próxima ronda.":run&&!mm.alive?" 👻 Eres fantasma: pulsa 💣 para lanzar cajas.":"");
   if($("status").textContent!==s)say(s);
  }
  requestAnimationFrame(frame);
